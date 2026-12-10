@@ -1,0 +1,40 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "maxaeo"
+version = "0.1.0"
+description = "AI visibility API client: ask ChatGPT, Perplexity, Gemini, Google AI Mode, DeepSeek, Doubao, Kimi and more through their real web apps and get the answer plus cited sources."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.8"
+authors = [{ name = "MaxAEO", email = "support@maxaeo.ai" }]
+keywords = [
+  "ai visibility", "geo", "aeo", "generative engine optimization", "llm monitoring", "brand monitoring",
+  "chatgpt", "perplexity", "gemini", "google ai mode", "deepseek", "doubao", "kimi", "mcp", "seo",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Topic :: Internet :: WWW/HTTP",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Typing :: Typed",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://maxaeo.ai/ai-visibility-api/?utm_source=pypi&utm_medium=sdk"
+Documentation = "https://maxaeo.ai/docs/developers/?utm_source=pypi&utm_medium=sdk"
+"中文文档" = "https://maxaeo.cn/docs/developers/?utm_source=pypi&utm_medium=sdk"
+Pricing = "https://maxaeo.ai/developers/pricing?utm_source=pypi&utm_medium=sdk"
+Repository = "https://github.com/maxaeo/maxaeo-python"
+Issues = "https://github.com/maxaeo/maxaeo-python/issues"
+
+[project.scripts]
+maxaeo = "maxaeo.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/maxaeo"]
