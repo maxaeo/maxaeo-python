@@ -1,8 +1,8 @@
-"""MaxAEO API client: ask ChatGPT, Perplexity, Gemini, DeepSeek, Doubao and other AI
+"""MaxAEO API client: ask ChatGPT, Perplexity, Gemini, Google AI Mode and other AI
 platforms a question through their real web apps, and get back the answer text and
 the sources they cite.
 
-Docs: https://maxaeo.ai/docs/developers/  ·  中文文档: https://maxaeo.cn/docs/developers/
+Docs: https://maxaeo.ai/docs/developers/
 """
 
 from __future__ import annotations
@@ -89,8 +89,6 @@ class MaxAEO:
     >>> task = client.ask("chatgpt", "best CRM for small business")
     >>> task["answer"], client.sources(task)
 
-    `region="cn"` (or MAXAEO_REGION=cn) talks to maxaeo.cn instead of maxaeo.ai;
-    the same key works on both.
     """
 
     def __init__(
@@ -104,12 +102,9 @@ class MaxAEO:
     ):
         self.api_key = (api_key or os.environ.get("MAXAEO_API_KEY", "")).strip()
         if not self.api_key:
-            raise AuthenticationError(
-                1030,
-                "缺少 API Key：传 api_key= 或设置环境变量 MAXAEO_API_KEY。新账号送 100 点：https://maxaeo.cn/developers/",
-                "Missing API key: pass api_key= or set MAXAEO_API_KEY. "
-                "New accounts get 100 free credits: https://maxaeo.ai/developers/",
-            )
+            msg = ("Missing API key: pass api_key= or set MAXAEO_API_KEY. "
+                   "New accounts get 100 free credits: https://maxaeo.ai/developers/")
+            raise AuthenticationError(1030, msg, msg)
         region = (region or os.environ.get("MAXAEO_REGION") or "global").lower()
         if region not in BASE_URLS:
             raise ValueError(f"region must be one of {sorted(BASE_URLS)}")

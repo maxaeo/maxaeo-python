@@ -94,11 +94,11 @@ def cmd_get(args) -> int:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         prog="maxaeo",
-        description="Ask ChatGPT, Perplexity, Gemini, DeepSeek, Doubao and more through their real web apps. "
+        description="Ask ChatGPT, Perplexity, Gemini, Google AI Mode and more through their real web apps. "
                     "Needs MAXAEO_API_KEY. " + SIGNUP,
     )
     ap.add_argument("--version", action="version", version=f"maxaeo {__version__}")
-    ap.add_argument("--region", choices=["global", "cn"], help="API host: maxaeo.ai (global, default) or maxaeo.cn")
+    ap.add_argument("--region", choices=["global", "cn"], help=argparse.SUPPRESS)
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("platforms", help="list platforms, prices and success rates")
@@ -107,7 +107,7 @@ def main(argv=None) -> int:
 
     p = sub.add_parser("ask", help="ask one question on one or more platforms")
     p.add_argument("query")
-    p.add_argument("-p", "--platforms", default="chatgpt", help="comma-separated, e.g. chatgpt,perplexity,doubao")
+    p.add_argument("-p", "--platforms", default="chatgpt", help="comma-separated, e.g. chatgpt,perplexity,gemini")
     p.add_argument("--brand", help="comma-separated brand names to check for mentions")
     p.add_argument("--p1", action="store_true", help="P1 priority queue (costs 2x)")
     p.add_argument("--thinking", action="store_true", help="request the platform's thinking mode")
