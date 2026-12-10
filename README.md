@@ -6,7 +6,7 @@ This is the official Python client for the [MaxAEO API](https://maxaeo.ai/ai-vis
 
 - **Real web-app answers, not the model API.** What a user sees in chatgpt.com or doubao.com, including citations and web searches, which the official model APIs don't return.
 - **Pay per answer, no subscription.** New accounts get **100 free credits**. ChatGPT costs 3 credits per answer (about $0.06). Failed and canceled tasks are free.
-- **Zero dependencies.** Standard library only, Python 3.8+.
+- **Zero dependencies.** Standard library only, Python 3.9+.
 - Also available as a [hosted MCP server](https://maxaeo.ai/docs/developers/mcp/?utm_source=pypi&utm_medium=sdk) and an [npm package](https://www.npmjs.com/package/maxaeo).
 
 [中文说明在下面](#中文说明)
