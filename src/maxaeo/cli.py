@@ -3,12 +3,14 @@
   maxaeo platforms
   maxaeo ask "best CRM for small business" -p chatgpt,perplexity --brand HubSpot
   maxaeo get task_xxx [--json]
+  maxaeo serve [--port 8787]     OpenAI-compatible gateway for other tools
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 
 from . import __version__
@@ -91,6 +93,13 @@ def cmd_get(args) -> int:
     return 0
 
 
+def cmd_serve(args) -> int:
+    from .openai_server import parse_map, serve
+    model_map = parse_map(",".join(args.map or []) or os.environ.get("MAXAEO_MODEL_MAP", ""))
+    serve(host=args.host, port=args.port, region=args.region, model_map=model_map, timeout=args.timeout)
+    return 0
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
         prog="maxaeo",
@@ -122,6 +131,17 @@ def main(argv=None) -> int:
     p.add_argument("--brand")
     p.add_argument("--json", action="store_true")
     p.set_defaults(fn=cmd_get)
+
+    p = sub.add_parser("serve", help="run an OpenAI-compatible endpoint (/v1/chat/completions) "
+                                      "so other tools can use the platforms as models")
+    p.add_argument("--host", default="127.0.0.1", help="default 127.0.0.1; use 0.0.0.0 for Docker "
+                   "(then every caller must send its own MaxAEO key)")
+    p.add_argument("--port", type=int, default=8787)
+    p.add_argument("--map", action="append", metavar="MODEL=PLATFORM",
+                   help="route a fixed model name to a platform, e.g. openai/gpt-4o-search-preview=chatgpt "
+                        "(repeatable; or MAXAEO_MODEL_MAP=a=b,c=d)")
+    p.add_argument("--timeout", type=float, default=900, help="seconds to wait for one answer")
+    p.set_defaults(fn=cmd_serve)
 
     args = ap.parse_args(argv)
     try:

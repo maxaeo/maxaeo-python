@@ -71,7 +71,36 @@ maxaeo platforms
 maxaeo ask "best CRM for a 10-person startup" -p chatgpt,perplexity --brand HubSpot,Salesforce
 maxaeo ask "HubSpot alternatives" -p google-ai-mode,gemini --brand YourBrand --no-answer
 maxaeo get task_xxxxxxxx --json
+maxaeo serve           # OpenAI-compatible endpoint, see below
 ```
+
+## Use it from any OpenAI-compatible tool
+
+`maxaeo serve` runs a local endpoint that speaks the OpenAI API. Tools that let you set a base URL (open-source AI visibility trackers, LangChain, LlamaIndex, n8n, the `openai` SDK itself) can then use the real ChatGPT, Perplexity or Gemini apps as models, without code changes.
+
+```bash
+export MAXAEO_API_KEY=your_key
+maxaeo serve                      # http://127.0.0.1:8787/v1
+```
+
+```python
+from openai import OpenAI
+
+client = OpenAI(base_url="http://127.0.0.1:8787/v1", api_key="unused")
+r = client.chat.completions.create(
+    model="perplexity",           # any platform id: chatgpt, gemini, google-ai-mode, ...
+    messages=[{"role": "user", "content": "best CRM for a 10-person startup"}],
+)
+print(r.choices[0].message.content)                                   # the answer the app showed
+print([a.url_citation.url for a in r.choices[0].message.annotations])  # the sources it cited
+print(r.model_extra["maxaeo"]["search_queries"])                     # what it searched for
+```
+
+- `POST /v1/chat/completions` (with or without `stream`), `POST /v1/responses`, `GET /v1/models`.
+- Sources come back as `url_citation` annotations, plus Perplexity-style `citations` and `search_results`; the `maxaeo` field has the task id, credits and the AI's search queries.
+- Only the last user message is asked. System prompts, temperature and tools are ignored: the point is to see what a real user of the app sees. One request = one task, usually 30 s – 3 min, charged per successful answer.
+- Tool has a fixed model list? Route it: `maxaeo serve --map openai/gpt-4o-search-preview=chatgpt --map sonar=perplexity`.
+- In Docker, run `maxaeo serve --host 0.0.0.0` and point the tool at `http://host.docker.internal:8787/v1`. On a non-local address every caller must send its own MaxAEO key as the API key.
 
 ## Platforms
 
