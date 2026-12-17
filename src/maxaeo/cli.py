@@ -14,7 +14,7 @@ import os
 import sys
 
 from . import __version__
-from .client import MaxAEO, MaxAEOError, APIConnectionError, mentions
+from .client import APIConnectionError, MaxAEO, MaxAEOError, failure_reason, mentions
 
 SIGNUP = "New accounts get 100 free credits: https://maxaeo.ai/developers/?utm_source=pypi&utm_medium=sdk"
 
@@ -40,8 +40,8 @@ def _print_task(task, brands, show_answer=True) -> None:
     head = f"[{task['platform']}] {task['status']}"
     if task["status"] == "succeeded":
         head += f" · {task.get('credits', 0)} credits"
-    elif task.get("error_message"):
-        head += f" · {task.get('error_code')}: {task['error_message']}"
+    elif task.get("error_code"):
+        head += f" · {failure_reason(task)}"
     print(head)
     if task["status"] != "succeeded":
         return

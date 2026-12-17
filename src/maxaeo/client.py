@@ -292,6 +292,15 @@ class MaxAEO:
         return out
 
 
+def failure_reason(task: Task) -> str:
+    """error_code plus error_message. The API may word the message in Chinese; on the
+    global site only the code is shown then."""
+    code, msg = str(task.get("error_code") or task.get("status")), str(task.get("error_message") or "")
+    if not msg or (not msg.isascii() and (os.environ.get("MAXAEO_REGION") or "global").lower() == "global"):
+        return code
+    return f"{code}: {msg}"
+
+
 def mentions(task: Task, names: Iterable[str]) -> Dict[str, Any]:
     """Where each brand name first appears in the answer, and which sources mention it.
 

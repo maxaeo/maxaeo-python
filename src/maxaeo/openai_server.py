@@ -38,6 +38,7 @@ from .client import (
     APIConnectionError,
     PlatformUnavailableError,
     RateLimitError,
+    failure_reason,
 )
 
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
@@ -162,10 +163,13 @@ def chat_chunks(task: Dict[str, Any], model: str, prompt: str) -> List[Dict[str,
 def response_object(task: Dict[str, Any], model: str, prompt: str) -> Dict[str, Any]:
     answer = task.get("answer") or ""
     tid = str(task.get("task_id", "")).replace("task_", "")
+    urls = dict.fromkeys(r["url"] for r in references(task) if r.get("url"))
+    sources = [{"type": "url", "url": u} for u in urls]
+    # The app doesn't say which search found which page, so every page goes on the first call.
     output: List[Dict[str, Any]] = [{
         "type": "web_search_call", "id": f"ws_{tid}_{i}", "status": "completed",
-        "action": {"type": "search", "query": q, "queries": [q]},
-    } for i, q in enumerate(MaxAEO.search_queries(task))]
+        "action": {"type": "search", "query": q, "queries": [q] if q else [], "sources": [] if i else sources},
+    } for i, q in enumerate(MaxAEO.search_queries(task) or ([""] if sources else []))]
     output.append({
         "type": "message", "id": "msg_" + tid, "status": "completed", "role": "assistant",
         "content": [{
@@ -293,8 +297,8 @@ class Gateway:
             time.sleep(self.interval)
             task = client.get(task["task_id"])
         if task["status"] != "succeeded":
-            raise HTTPError(502, f"{platform} did not answer ({task.get('error_code')}: "
-                                 f"{task.get('error_message')}). Failed tasks are not charged.",
+            raise HTTPError(502, f"{platform} did not answer ({failure_reason(task)}). "
+                                 "Failed tasks are not charged.",
                             "server_error", task.get("error_code") or task["status"])
         return task
 

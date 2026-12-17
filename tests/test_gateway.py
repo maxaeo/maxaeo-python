@@ -3,9 +3,11 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
+from unittest import mock
 from http.server import ThreadingHTTPServer
 
-from maxaeo.openai_server import Gateway, last_user_text, make_handler, parse_map
+from maxaeo.client import failure_reason
+from maxaeo.openai_server import Gateway, last_user_text, make_handler, parse_map, response_object
 
 TASK = {
     "task_id": "task_abc", "platform": "chatgpt", "status": "succeeded", "credits": 3,
@@ -107,6 +109,21 @@ class GatewayTest(unittest.TestCase):
         self.assertEqual(d["output_text"], "HubSpot is a good fit [1].")
         self.assertEqual([o["type"] for o in d["output"]], ["web_search_call", "web_search_call", "message"])
         self.assertEqual(d["output"][-1]["content"][0]["annotations"][0]["url"], "https://hubspot.com")
+        self.assertEqual([s["url"] for s in d["output"][0]["action"]["sources"]], ["https://hubspot.com", "https://x.com"])
+        self.assertEqual(d["output"][1]["action"]["sources"], [])
+
+    def test_responses_sources_without_queries(self):
+        task = dict(TASK, raw_result={"references": TASK["raw_result"]["references"]})
+        out = response_object(task, "gemini", "q")["output"]
+        self.assertEqual([o["type"] for o in out], ["web_search_call", "message"])
+        self.assertEqual(len(out[0]["action"]["sources"]), 2)
+
+    def test_failure_reason(self):
+        t = {"status": "failed", "error_code": "crawl_failed", "error_message": "平台抓取失败"}
+        with mock.patch.dict("os.environ", {"MAXAEO_REGION": "global"}):
+            self.assertEqual(failure_reason(t), "crawl_failed")
+        with mock.patch.dict("os.environ", {"MAXAEO_REGION": "cn"}):
+            self.assertEqual(failure_reason(t), "crawl_failed: 平台抓取失败")
 
     def test_models(self):
         base = self.start()

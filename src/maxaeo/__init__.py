@@ -1,7 +1,7 @@
 """MaxAEO: query ChatGPT, Perplexity, Gemini, Google AI Mode and other AI platforms
 through their real web apps; get the answer and cited sources."""
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 from .client import (  # noqa: E402
     APIConnectionError,
