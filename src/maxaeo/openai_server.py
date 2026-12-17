@@ -42,6 +42,7 @@ from .client import (
 )
 
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
+CREDIT_PRICE = 0.02     # dollars per credit at the smallest top-up on maxaeo.ai; larger top-ups cost less
 
 
 # ---------- request parsing ----------
@@ -98,10 +99,15 @@ def _cited(task: Dict[str, Any]) -> List[Dict[str, Any]]:
     return out
 
 
-def _usage(prompt: str, answer: str) -> Dict[str, int]:
+def _usage(prompt: str, answer: str, task: Optional[Dict[str, Any]] = None,
+           credit_price: Optional[float] = None) -> Dict[str, Any]:
     # Rough count so tools that track usage don't choke; billing is per task in credits.
     p, c = max(1, len(prompt) // 4), max(1, len(answer) // 4)
-    return {"prompt_tokens": p, "completion_tokens": c, "total_tokens": p + c}
+    u: Dict[str, Any] = {"prompt_tokens": p, "completion_tokens": c, "total_tokens": p + c}
+    credits = (task or {}).get("credits")
+    if credit_price is not None and isinstance(credits, (int, float)) and not isinstance(credits, bool):
+        u["cost"] = round(credits * credit_price, 6)    # dollars, where OpenRouter puts it
+    return u
 
 
 def _extra(task: Dict[str, Any]) -> Dict[str, Any]:
@@ -115,7 +121,8 @@ def _extra(task: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
-def chat_completion(task: Dict[str, Any], model: str, prompt: str) -> Dict[str, Any]:
+def chat_completion(task: Dict[str, Any], model: str, prompt: str,
+                    credit_price: Optional[float] = None) -> Dict[str, Any]:
     answer = task.get("answer") or ""
     cited = _cited(task)
     return {
@@ -137,7 +144,7 @@ def chat_completion(task: Dict[str, Any], model: str, prompt: str) -> Dict[str, 
             },
             "finish_reason": "stop",
         }],
-        "usage": _usage(prompt, answer),
+        "usage": _usage(prompt, answer, task, credit_price),
         "citations": [r["url"] for r in cited],
         "search_results": [{"title": r.get("title") or "", "url": r["url"],
                             "snippet": r.get("snippet") or "", "source": r.get("source") or ""}
@@ -146,9 +153,10 @@ def chat_completion(task: Dict[str, Any], model: str, prompt: str) -> Dict[str, 
     }
 
 
-def chat_chunks(task: Dict[str, Any], model: str, prompt: str) -> List[Dict[str, Any]]:
+def chat_chunks(task: Dict[str, Any], model: str, prompt: str,
+                credit_price: Optional[float] = None) -> List[Dict[str, Any]]:
     """The whole answer as stream chunks (the answer only exists once the app finished)."""
-    full = chat_completion(task, model, prompt)
+    full = chat_completion(task, model, prompt, credit_price)
     base = {k: full[k] for k in ("id", "created", "model")}
     base["object"] = "chat.completion.chunk"
     msg = full["choices"][0]["message"]
@@ -160,7 +168,8 @@ def chat_chunks(task: Dict[str, Any], model: str, prompt: str) -> List[Dict[str,
     return [first, body, last]
 
 
-def response_object(task: Dict[str, Any], model: str, prompt: str) -> Dict[str, Any]:
+def response_object(task: Dict[str, Any], model: str, prompt: str,
+                    credit_price: Optional[float] = None) -> Dict[str, Any]:
     answer = task.get("answer") or ""
     tid = str(task.get("task_id", "")).replace("task_", "")
     urls = dict.fromkeys(r["url"] for r in references(task) if r.get("url"))
@@ -178,12 +187,12 @@ def response_object(task: Dict[str, Any], model: str, prompt: str) -> Dict[str, 
                              "start_index": 0, "end_index": 0} for r in _cited(task)],
         }],
     })
-    u = _usage(prompt, answer)
+    u = _usage(prompt, answer, task, credit_price)
     return {
         "id": "resp_" + tid, "object": "response", "created_at": int(task.get("created_at") or time.time()),
         "status": "completed", "model": model, "output": output, "output_text": answer,
         "usage": {"input_tokens": u["prompt_tokens"], "output_tokens": u["completion_tokens"],
-                  "total_tokens": u["total_tokens"]},
+                  "total_tokens": u["total_tokens"], **({"cost": u["cost"]} if "cost" in u else {})},
         "maxaeo": _extra(task),
     }
 
@@ -220,8 +229,12 @@ def _from_maxaeo(e: Exception) -> HTTPError:
 class Gateway:
     def __init__(self, *, region: Optional[str] = None, api_key: Optional[str] = None,
                  host: str = "127.0.0.1", model_map: Optional[Dict[str, str]] = None,
-                 timeout: float = 900, interval: float = 5, client_factory=None):
+                 timeout: float = 900, interval: float = 5, client_factory=None,
+                 credit_price: Optional[float] = None):
         self.region = region
+        # usage.cost is in dollars. maxaeo.cn sells credits in yuan, so it has no default there.
+        is_global = (region or os.environ.get("MAXAEO_REGION") or "global").lower() == "global"
+        self.credit_price = credit_price if credit_price is not None else (CREDIT_PRICE if is_global else None)
         self.host = host
         self.env_key = (api_key or os.environ.get("MAXAEO_API_KEY", "")).strip()
         self.model_map = model_map or {}
@@ -369,10 +382,12 @@ def make_handler(gw: Gateway):
                 if not prompt:
                     raise HTTPError(400, "No user message to ask.", param="messages")
                 if path == "/responses":
-                    return self._send(200, response_object(gw.ask(client, platform, prompt), model, prompt))
+                    return self._send(200, response_object(gw.ask(client, platform, prompt), model, prompt,
+                                                           gw.credit_price))
                 if body.get("stream"):
                     return self._stream(client, platform, model, prompt)
-                return self._send(200, chat_completion(gw.ask(client, platform, prompt), model, prompt))
+                return self._send(200, chat_completion(gw.ask(client, platform, prompt), model, prompt,
+                                                       gw.credit_price))
             except Exception as e:  # noqa: BLE001
                 self._fail(e)
 
@@ -392,7 +407,7 @@ def make_handler(gw: Gateway):
                     except FutureTimeout:
                         self.wfile.write(b": waiting for the platform to answer\n\n")
                         self.wfile.flush()
-                for chunk in chat_chunks(task, model, prompt):
+                for chunk in chat_chunks(task, model, prompt, gw.credit_price):
                     self.wfile.write(b"data: " + json.dumps(chunk, ensure_ascii=False).encode("utf-8") + b"\n\n")
             except (BrokenPipeError, ConnectionResetError):
                 return

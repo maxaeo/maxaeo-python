@@ -96,7 +96,8 @@ def cmd_get(args) -> int:
 def cmd_serve(args) -> int:
     from .openai_server import parse_map, serve
     model_map = parse_map(",".join(args.map or []) or os.environ.get("MAXAEO_MODEL_MAP", ""))
-    serve(host=args.host, port=args.port, region=args.region, model_map=model_map, timeout=args.timeout)
+    serve(host=args.host, port=args.port, region=args.region, model_map=model_map, timeout=args.timeout,
+          credit_price=args.credit_price)
     return 0
 
 
@@ -141,6 +142,8 @@ def main(argv=None) -> int:
                    help="route a fixed model name to a platform, e.g. openai/gpt-4o-search-preview=chatgpt "
                         "(repeatable; or MAXAEO_MODEL_MAP=a=b,c=d)")
     p.add_argument("--timeout", type=float, default=900, help="seconds to wait for one answer")
+    p.add_argument("--credit-price", type=float, metavar="DOLLARS",
+                   help="what one credit cost you, for usage.cost in replies (default 0.02, the smallest top-up)")
     p.set_defaults(fn=cmd_serve)
 
     args = ap.parse_args(argv)

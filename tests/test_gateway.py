@@ -7,7 +7,9 @@ from unittest import mock
 from http.server import ThreadingHTTPServer
 
 from maxaeo.client import failure_reason
-from maxaeo.openai_server import Gateway, last_user_text, make_handler, parse_map, response_object
+from maxaeo.openai_server import (
+    Gateway, chat_chunks, chat_completion, last_user_text, make_handler, parse_map, response_object,
+)
 
 TASK = {
     "task_id": "task_abc", "platform": "chatgpt", "status": "succeeded", "credits": 3,
@@ -117,6 +119,21 @@ class GatewayTest(unittest.TestCase):
         out = response_object(task, "gemini", "q")["output"]
         self.assertEqual([o["type"] for o in out], ["web_search_call", "message"])
         self.assertEqual(len(out[0]["action"]["sources"]), 2)
+
+    def test_cost_in_dollars(self):
+        base = self.start()
+        msgs = {"model": "chatgpt", "messages": [{"role": "user", "content": "best crm"}]}
+        self.assertEqual(json.loads(self.call(base + "/chat/completions", msgs)[1])["usage"]["cost"], 0.06)    # 3 credits
+        raw = self.call(base + "/responses", {"model": "chatgpt", "input": "best crm"})[1]
+        self.assertEqual(json.loads(raw)["usage"]["cost"], 0.06)
+        self.assertEqual(chat_chunks(TASK, "chatgpt", "q", 0.01)[-1]["usage"]["cost"], 0.03)
+        self.assertNotIn("cost", chat_completion(dict(TASK, credits=None), "chatgpt", "q", 0.02)["usage"])
+
+    def test_cost_default_is_for_the_global_site_only(self):
+        with mock.patch.dict("os.environ", {}, clear=True):
+            self.assertEqual(Gateway(api_key="k").credit_price, 0.02)
+            self.assertIsNone(Gateway(api_key="k", region="cn").credit_price)
+            self.assertEqual(Gateway(api_key="k", region="cn", credit_price=0.014).credit_price, 0.014)
 
     def test_failure_reason(self):
         t = {"status": "failed", "error_code": "crawl_failed", "error_message": "平台抓取失败"}
