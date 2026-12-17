@@ -100,6 +100,7 @@ print(r.model_extra["maxaeo"]["search_queries"])                     # what it s
 - Sources come back as `url_citation` annotations, plus Perplexity-style `citations` and `search_results`; the `maxaeo` field has the task id, credits and the AI's search queries.
 - `usage.cost` is the answer's price in dollars, where OpenRouter puts it, so tools that track spending can add it up. It uses $0.02 a credit, the price at the smallest top-up; pass `--credit-price` if you paid less.
 - Only the last user message is asked. System prompts, temperature and tools are ignored: the point is to see what a real user of the app sees. One request = one task, usually 30 s – 3 min, charged per successful answer.
+- If a tool gives up waiting and sends the same question again within an hour, the retry picks up the task already running, so it is not charged twice.
 - Tool has a fixed model list? Route it: `maxaeo serve --map openai/gpt-4o-search-preview=chatgpt --map sonar=perplexity`.
 - In Docker, run `maxaeo serve --host 0.0.0.0` and point the tool at `http://host.docker.internal:8787/v1`. On a non-local address every caller must send its own MaxAEO key as the API key.
 

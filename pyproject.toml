@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "maxaeo"
-version = "0.2.2"
+version = "0.2.3"
 description = "AI visibility API client: ask ChatGPT, Perplexity, Gemini, Google AI Mode and more through their real web apps and get the answer plus cited sources."
 readme = "README.md"
 license = "MIT"

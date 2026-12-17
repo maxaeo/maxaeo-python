@@ -1,5 +1,6 @@
 import json
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -8,7 +9,7 @@ from http.server import ThreadingHTTPServer
 
 from maxaeo.client import failure_reason
 from maxaeo.openai_server import (
-    Gateway, chat_chunks, chat_completion, last_user_text, make_handler, parse_map, response_object,
+    Gateway, HTTPError, chat_chunks, chat_completion, last_user_text, make_handler, parse_map, response_object,
 )
 
 TASK = {
@@ -134,6 +135,51 @@ class GatewayTest(unittest.TestCase):
             self.assertEqual(Gateway(api_key="k").credit_price, 0.02)
             self.assertIsNone(Gateway(api_key="k", region="cn").credit_price)
             self.assertEqual(Gateway(api_key="k", region="cn", credit_price=0.014).credit_price, 0.014)
+
+    def slow(self, seconds):
+        """The stand-in answers this long from now instead of at once."""
+        ready = time.monotonic() + seconds
+
+        def get(client, task_id):
+            threading.Event().wait(0.01)                  # test_client stubs time.sleep
+            return dict(TASK) if time.monotonic() >= ready else {"task_id": task_id, "status": "crawling"}
+        patch = mock.patch.object(FakeClient, "get", get)
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def test_retry_after_hanging_up_is_not_a_second_task(self):
+        self.slow(1.5)
+        base = self.start()
+        body = json.dumps({"model": "chatgpt", "messages": [{"role": "user", "content": "best crm"}]}).encode()
+        req = urllib.request.Request(base + "/chat/completions", data=body, headers={"Content-Type": "application/json"})
+        with self.assertRaises(OSError):
+            urllib.request.urlopen(req, timeout=0.3)
+        threading.Event().wait(0.8)
+        with urllib.request.urlopen(req, timeout=10) as r:
+            self.assertEqual(json.load(r)["choices"][0]["message"]["content"], TASK["answer"])
+        self.assertEqual(len(self.clients["envkey"].submitted), 1)
+        with urllib.request.urlopen(req, timeout=10) as r:    # asked again after an answer: a new task
+            r.read()
+        self.assertEqual(len(self.clients["envkey"].submitted), 2)
+
+    def test_retry_after_a_timeout_picks_up_the_task(self):
+        self.slow(0.1)
+        gw = Gateway(api_key="k", interval=0.01, timeout=0, client_factory=FakeClient)
+        client = gw.client_for("")
+        with self.assertRaises(HTTPError):
+            gw.ask(client, "chatgpt", "q")
+        gw.timeout = 5
+        self.assertEqual(gw.ask(client, "chatgpt", "q")["status"], "succeeded")
+        self.assertEqual(len(client.submitted), 1)
+
+    def test_the_same_question_asked_at_once_is_two_tasks(self):
+        self.slow(0.5)
+        base = self.start()
+        msgs = {"model": "chatgpt", "messages": [{"role": "user", "content": "best crm"}]}
+        ts = [threading.Thread(target=self.call, args=(base + "/chat/completions", msgs)) for _ in range(2)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+        self.assertEqual(len(self.clients["envkey"].submitted), 2)
 
     def test_failure_reason(self):
         t = {"status": "failed", "error_code": "crawl_failed", "error_message": "平台抓取失败"}

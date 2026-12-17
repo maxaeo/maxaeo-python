@@ -22,9 +22,11 @@ from __future__ import annotations
 
 import json
 import os
+import select
+import socket
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, List, Optional, Tuple
@@ -42,6 +44,7 @@ from .client import (
 )
 
 LOOPBACK = ("127.0.0.1", "localhost", "::1")
+KEEP_UNCLAIMED = 3600   # seconds an answer nobody collected is kept for a retry of the same question
 CREDIT_PRICE = 0.02     # dollars per credit at the smallest top-up on maxaeo.ai; larger top-ups cost less
 
 
@@ -243,7 +246,29 @@ class Gateway:
         self._factory = client_factory or self._new_client
         self._clients: Dict[str, MaxAEO] = {}
         self._platforms: Tuple[float, List[Dict[str, Any]]] = (0.0, [])
+        self._unclaimed: Dict[Tuple[str, str, str], List[Tuple[float, Any]]] = {}
         self._lock = threading.Lock()
+
+    # Tools often give up after a minute or two and send the same question again. That retry picks up
+    # the task already running instead of paying for a second one. Questions repeated on purpose, while
+    # the first caller is still there, each get their own task.
+    def leave(self, key: Tuple[str, str, str], work: Any) -> None:
+        """Keep a task id or a running request whose caller is gone."""
+        with self._lock:
+            self._unclaimed.setdefault(key, []).append((time.time(), work))
+
+    def pick_up(self, key: Tuple[str, str, str], kind: type) -> Any:
+        with self._lock:
+            now = time.time()
+            for k in list(self._unclaimed):
+                self._unclaimed[k] = [x for x in self._unclaimed[k] if now - x[0] < KEEP_UNCLAIMED]
+                if not self._unclaimed[k]:
+                    del self._unclaimed[k]
+            for i, (_, work) in enumerate(self._unclaimed.get(key, [])):
+                if isinstance(work, kind):
+                    del self._unclaimed[key][i]
+                    return work
+        return None
 
     def _new_client(self, key: str) -> MaxAEO:
         from . import __version__
@@ -300,12 +325,16 @@ class Gateway:
                         code="model_not_found", param="model")
 
     def ask(self, client: MaxAEO, platform: str, prompt: str) -> Dict[str, Any]:
-        task = client.submit(platform, prompt, wait_seconds=30)
+        key = (getattr(client, "api_key", "") or str(id(client)), platform, prompt)
+        left = self.pick_up(key, str)
+        task = client.get(left) if left else client.submit(platform, prompt, wait_seconds=30)
         deadline = time.time() + self.timeout
         while task.get("status") not in TERMINAL:
             if time.time() >= deadline:
+                self.leave(key, str(task["task_id"]))
                 raise HTTPError(504, f"{platform} is still {task.get('status')} after {self.timeout:.0f}s. "
-                                     f"It keeps running: `maxaeo get {task.get('task_id')}`.",
+                                     "It keeps running: ask the same question again to pick it up, "
+                                     f"or run `maxaeo get {task.get('task_id')}`.",
                                 "server_error", "timeout")
             time.sleep(self.interval)
             task = client.get(task["task_id"])
@@ -317,7 +346,7 @@ class Gateway:
 
 
 def make_handler(gw: Gateway):
-    pool = ThreadPoolExecutor(max_workers=64)
+    pool = ThreadPoolExecutor(max_workers=256)
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "maxaeo-gateway"
@@ -338,6 +367,28 @@ def make_handler(gw: Gateway):
         def _bearer(self) -> str:
             h = self.headers.get("Authorization", "")
             return h[7:].strip() if h.lower().startswith("bearer ") else self.headers.get("x-api-key", "").strip()
+
+        def _hung_up(self) -> bool:
+            try:
+                return bool(select.select([self.connection], [], [], 0)[0]) and not self.connection.recv(1, socket.MSG_PEEK)
+            except (OSError, ValueError):
+                return True
+
+        def _start(self, client, platform, prompt):
+            key = (getattr(client, "api_key", "") or str(id(client)), platform, prompt)
+            return key, gw.pick_up(key, Future) or pool.submit(gw.ask, client, platform, prompt)
+
+        def _answer(self, client, platform, prompt):
+            key, fut = self._start(client, platform, prompt)
+            while True:
+                try:
+                    return fut.result(timeout=0.5)
+                except FutureTimeout:
+                    if fut.done():      # the request itself raised a timeout error
+                        raise
+                    if self._hung_up():
+                        gw.leave(key, fut)
+                        raise BrokenPipeError
 
         def _path(self) -> str:
             p = self.path.split("?", 1)[0].rstrip("/")
@@ -382,17 +433,19 @@ def make_handler(gw: Gateway):
                 if not prompt:
                     raise HTTPError(400, "No user message to ask.", param="messages")
                 if path == "/responses":
-                    return self._send(200, response_object(gw.ask(client, platform, prompt), model, prompt,
+                    return self._send(200, response_object(self._answer(client, platform, prompt), model, prompt,
                                                            gw.credit_price))
                 if body.get("stream"):
                     return self._stream(client, platform, model, prompt)
-                return self._send(200, chat_completion(gw.ask(client, platform, prompt), model, prompt,
+                return self._send(200, chat_completion(self._answer(client, platform, prompt), model, prompt,
                                                        gw.credit_price))
+            except (BrokenPipeError, ConnectionResetError):
+                self.close_connection = True
             except Exception as e:  # noqa: BLE001
                 self._fail(e)
 
         def _stream(self, client, platform, model, prompt):
-            fut = pool.submit(gw.ask, client, platform, prompt)
+            key, fut = self._start(client, platform, prompt)
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
@@ -410,6 +463,7 @@ def make_handler(gw: Gateway):
                 for chunk in chat_chunks(task, model, prompt, gw.credit_price):
                     self.wfile.write(b"data: " + json.dumps(chunk, ensure_ascii=False).encode("utf-8") + b"\n\n")
             except (BrokenPipeError, ConnectionResetError):
+                gw.leave(key, fut)
                 return
             except Exception as e:  # noqa: BLE001
                 err = e if isinstance(e, HTTPError) else _from_maxaeo(e)
